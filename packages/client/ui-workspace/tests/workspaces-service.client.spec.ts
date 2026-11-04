@@ -351,6 +351,53 @@ describe('UiWorkspaceService', () => {
     await b.ctx.fiber.dispose()
   })
 
+  it('reads whether ungrouped Sessions are listed from the installed policy', () => {
+    const b = bench()
+    expect(b.uiWorkspace.listUngroupedSessions).toBe(true)
+    const undo = b.uiWorkspace.registerNavigationPolicy({ listUngroupedSessions: false })
+    expect(b.uiWorkspace.listUngroupedSessions).toBe(false)
+    undo()
+    expect(b.uiWorkspace.listUngroupedSessions).toBe(true)
+  })
+
+  it('passes over a saved Session outside every Workspace when the policy lists none', async () => {
+    persistSelection({ sessionId: sid('saved') })
+    const b = bench()
+    b.uiWorkspace.registerNavigationPolicy({ listUngroupedSessions: false })
+    b.sessions.list.set(sessionState([summary('saved')]))
+    b.workspaces.list.set(workspaceState([workspace('a')]))
+    await vi.waitFor(() => {
+      expect(b.sessions.retain).toHaveBeenCalledExactlyOnceWith(sid('created-a'), { source: 'mainView' })
+    })
+  })
+
+  it('clears the current Session once its Workspace leaves when the policy lists no ungrouped Sessions', () => {
+    const b = bench({ workspaces: workspaceState([workspace('a', [sid('current')])]) })
+    b.uiWorkspace.registerNavigationPolicy({ listUngroupedSessions: false })
+    b.uiWorkspace.openSession(sid('current'))
+    b.workspaces.list.set(workspaceState([workspace('a', [sid('current')]), workspace('b')]))
+    expect(b.sessions.retained[0]!.release).not.toHaveBeenCalled()
+
+    b.workspaces.list.set(workspaceState([workspace('b')]))
+
+    expect(b.sessions.retained[0]!.release).toHaveBeenCalledOnce()
+    expect(b.selectPanel).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a current Session that no Workspace has accounted for, and any current Session under the native policy', () => {
+    const loose = bench()
+    loose.uiWorkspace.registerNavigationPolicy({ listUngroupedSessions: false })
+    loose.uiWorkspace.openSession(sid('loose'))
+    loose.workspaces.list.set(workspaceState([workspace('a')]))
+    loose.workspaces.list.set(workspaceState([workspace('a'), workspace('b')]))
+    expect(loose.sessions.retained[0]!.release).not.toHaveBeenCalled()
+
+    const native = bench({ workspaces: workspaceState([workspace('a', [sid('current')])]) })
+    native.uiWorkspace.openSession(sid('current'))
+    native.workspaces.list.set(workspaceState([]))
+    expect(native.sessions.retained[0]!.release).not.toHaveBeenCalled()
+  })
+
   it('leaves an ineligible empty installation without a Session or failure notice', async () => {
     const b = bench({ workspaces: workspaceState(), sessions: sessionState() })
     await setImmediate()

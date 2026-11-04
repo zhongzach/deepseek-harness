@@ -249,6 +249,7 @@ export function apply(ctx: Context): void {
     createWorkspace: input => workspaces.create(input),
     requestSearch: shortcutControls.search,
     offeredViewOptions: () => ctx.bail(ctx, 'ui-workspace/view-options'),
+    listUngroupedSessions: () => uiWorkspace.listUngroupedSessions,
     requestAddWorkspace: shortcutControls.add,
     closeAddWorkspace: shortcutControls.closeAdd,
     setDirectoryBusy: shortcutControls.directoryBusy,

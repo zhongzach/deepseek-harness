@@ -1,7 +1,7 @@
 /**
  * Derives the workspace browser tree from caller-projected Workspace and
- * Session order. Unassigned Sessions trail under Ungrouped; only the selected
- * blank Session remains visible.
+ * Session order. Unassigned Sessions trail under Ungrouped unless the
+ * composition lists none; only the selected blank Session remains visible.
  */
 import {
   type SessionListState, type SessionSearchResultItem, type SessionSummary,
@@ -111,6 +111,8 @@ export interface TreeView {
   expandedGroups: readonly string[]
   /** Browser-local order for Sessions without a backing Workspace account. */
   ungroupedOrder?: readonly string[]
+  /** False derives no Ungrouped bucket for Sessions outside every Workspace; defaults to true. */
+  listUngrouped?: boolean
 }
 
 interface Group {
@@ -329,7 +331,7 @@ function orderedUngrouped(
  * Group Sessions by Workspace: one group per caller-ordered entity, with
  * members resolved from caller-ordered sessionIds. Sessions outside every
  * Workspace trail in the browser-local Ungrouped order, which falls back to
- * recency before that order is initialized.
+ * recency before that order is initialized; `listUngrouped: false` leaves them out.
  */
 function groupByWorkspace(
   list: SessionListState,
@@ -337,6 +339,7 @@ function groupByWorkspace(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
   ungroupedOrder: readonly string[] | undefined,
+  listUngrouped: boolean,
 ): Group[] {
   const current = mainSessionId(list)
   const groups: Group[] = []
@@ -358,6 +361,7 @@ function groupByWorkspace(
       Date.parse(workspace.createdAt), workspace.title, members,
     ))
   }
+  if (!listUngrouped) return groups
   const stray = list.ids
     .map(id => list.byId[id])
     .filter((s): s is SessionSummary =>
@@ -448,7 +452,9 @@ export function deriveGroups(
     ? undefined
     : owningGroupKey(workspaces, current)
   const groups: GroupNode[] = []
-  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
+  for (const g of groupByWorkspace(
+    list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder, view.listUngrouped ?? true,
+  )) {
     const expanded = expandedGroups.has(g.key)
     groups.push({
       key: g.key,
@@ -537,6 +543,7 @@ export function deriveFlat(
  * @param statuses - unified UI status by Session.
  * @param content - ranked Host content-search page.
  * @param limit - protocol-owned maximum merged row count.
+ * @param listUngrouped - false leaves out Sessions outside every Workspace; defaults to true.
  * @returns bounded deduplicated flat rows and a refine-query hint bit.
  */
 export function deriveSearchResults(
@@ -548,6 +555,7 @@ export function deriveSearchResults(
   statuses: SessionStatuses,
   content: { items: readonly SessionSearchResultItem[]; hasMore: boolean },
   limit: number,
+  listUngrouped = true,
 ): SearchResultSet {
   const q = query.trim().toLowerCase()
   if (q === '') return { items: [], hasMore: false }
@@ -562,6 +570,11 @@ export function deriveSearchResults(
   }
   const labelOf = (summary: SessionSummary): string =>
     workspaceBySession.get(summary.id) ?? workspaceLabel(summary.cwd)
+  // Blank placeholders never match a query (their canonical title displays
+  // localized, so matching it would tie search to one language).
+  const searchable = (summary: SessionSummary | undefined): summary is SessionSummary =>
+    summary !== undefined && !summary.blank && sessionVisible(summary, current, archived, archivedFilter)
+    && (listUngrouped || workspaceBySession.has(summary.id))
   const contentBySession = new Map<SessionId, SessionSearchResultItem>()
   for (const item of content.items) {
     if (!contentBySession.has(item.sessionId)) contentBySession.set(item.sessionId, item)
@@ -570,9 +583,7 @@ export function deriveSearchResults(
   const local: SessionSummary[] = []
   for (const id of list.ids) {
     const summary = list.byId[id]
-    // Blank placeholders never match a query (their canonical title displays
-    // localized, so matching it would tie search to one language).
-    if (summary === undefined || summary.blank || !sessionVisible(summary, current, archived, archivedFilter)) continue
+    if (!searchable(summary)) continue
     if (
       sessionTitle(summary).toLowerCase().includes(q)
       || labelOf(summary).toLowerCase().includes(q)
@@ -594,7 +605,7 @@ export function deriveSearchResults(
   for (const summary of orderedLocal) include(summary)
   for (const item of content.items) {
     const summary = list.byId[item.sessionId]
-    if (summary !== undefined && !summary.blank && sessionVisible(summary, current, archived, archivedFilter)) include(summary)
+    if (searchable(summary)) include(summary)
   }
 
   return {

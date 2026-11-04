@@ -311,6 +311,12 @@ export type WorkspaceBrowserInjected = {
    * plugin that narrows the list may load after the browser first rendered.
    */
   offeredViewOptions: () => readonly ViewOptionId[] | undefined
+  /**
+   * Whether Sessions outside every Workspace are listed (the navigation
+   * policy's `listUngroupedSessions`). Read at render time, because the inject
+   * result is memoized and the policy may be installed after the first render.
+   */
+  listUngroupedSessions: () => boolean
   /** Request the existing directory picker. */
   requestAddWorkspace: () => void
   /** Consume the directory-picker opening request. */

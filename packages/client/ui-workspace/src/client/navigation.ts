@@ -32,6 +32,15 @@ export interface WorkspaceNavigationPolicy {
    * the reader to create or choose a project first sets false.
    */
   initializeDefaultWorkspace?: boolean
+  /**
+   * Whether Sessions that no Workspace accounts for stay listed and restorable;
+   * defaults to true. A product in which every Session belongs to a project
+   * sets false: the browser shows no Ungrouped bucket and leaves such Sessions
+   * out of the flat list and search, startup restoration passes over a saved
+   * one, and the main view clears when the current Session leaves every
+   * Workspace (its Workspace was deleted).
+   */
+  listUngroupedSessions?: boolean
 }
 
 interface MainSelection {
@@ -43,6 +52,8 @@ interface MainSelection {
 export interface UiWorkspace {
   /** Whether the composed navigation policy transfers drafts across Workspace picks. */
   readonly transferDraftOnSwitch: boolean
+  /** Whether the composed navigation policy lists Sessions outside every Workspace. */
+  readonly listUngroupedSessions: boolean
   /**
    * Install one product navigation policy without changing native defaults for other compositions.
    * @param policy - behavior for empty starts and cross-Workspace draft handling.
@@ -155,6 +166,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   get transferDraftOnSwitch(): boolean { return this.policy?.transferDraftOnSwitch ?? true }
 
+  get listUngroupedSessions(): boolean { return this.policy?.listUngroupedSessions ?? true }
+
   registerNavigationPolicy(policy: WorkspaceNavigationPolicy): () => void {
     if (this.policy) throw new Error('ui-workspace: navigation policy already registered')
     this.policy = policy
@@ -165,6 +178,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     {}, { persist: { name: 'dsh.sessions.current' } },
   )
   private mainReference: SessionReference | undefined
+  /** Sessions accounted for by the last ready Workspace snapshot, to detect a departure. */
+  private accounted: { readonly snapshot: WorkspaceSnapshot; readonly ids: ReadonlySet<SessionId> } | undefined
 
   /**
    * @param ctx - Client root Context.
@@ -321,6 +336,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const reconcile = (): void => {
       if (this.lifetime.signal.aborted) return
       if (this.clearArchivedCurrent()) return
+      if (this.clearDepartedCurrent()) return
       if (initial !== 'waiting') return
       const workspace = this.workspaces.list.getSnapshot()
       const sessions = this.sessions.list.getSnapshot()
@@ -356,9 +372,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       this.replaceMain(saved.subagentAddress, this.lifetime.signal, 'preserve')
       return
     }
-    const summary = saved.sessionId === undefined ? undefined : sessions.byId[saved.sessionId]
-    const workspace = summary === undefined ? undefined
-      : workspaces.items.find(item => item.sessionIds.includes(summary.id))
+    const known = saved.sessionId === undefined ? undefined : sessions.byId[saved.sessionId]
+    const workspace = known === undefined ? undefined
+      : workspaces.items.find(item => item.sessionIds.includes(known.id))
+    // An unlisted saved Session is passed over like an unknown one.
+    const summary = workspace === undefined && !this.listUngroupedSessions ? undefined : known
     if (summary !== undefined && (!summary.blank || workspace === undefined)) {
       this.replaceMain(summary.id, this.lifetime.signal, 'preserve')
       return
@@ -396,6 +414,26 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const current = this.mainReference?.sessionId
     if (current === undefined
       || !this.workspaces.list.getSnapshot().archivedSessionIds.includes(current)) return false
+    this.clearMain()
+    return true
+  }
+
+  /**
+   * Clear the current selection once it leaves every Workspace while the
+   * policy lists no ungrouped Sessions. Only a member of the previous ready
+   * snapshot can depart: a new Session whose membership has not arrived yet
+   * was never accounted for.
+   * @returns true when a departed current selection was cleared.
+   */
+  private clearDepartedCurrent(): boolean {
+    const snapshot = this.workspaces.list.getSnapshot()
+    if (snapshot.phase !== 'ready' || this.accounted?.snapshot === snapshot) return false
+    const previous = this.accounted?.ids
+    const ids = new Set(snapshot.items.flatMap(item => item.sessionIds))
+    this.accounted = { snapshot, ids }
+    const current = this.mainReference?.sessionId
+    if (this.listUngroupedSessions || current === undefined) return false
+    if (ids.has(current) || previous?.has(current) !== true) return false
     this.clearMain()
     return true
   }

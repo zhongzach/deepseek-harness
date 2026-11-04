@@ -262,6 +262,16 @@ describe('deriveGroups', () => {
     expect(groups[1]!.sessions.map(session => session.id)).toEqual([sid('loose')])
   })
 
+  it('derives no Ungrouped group, not even for the current Session, when ungrouped Sessions are not listed', () => {
+    const sessions = withMain(list(summary('owned', 1, '/projects/first'), summary('loose', 9, '/other')), sid('loose'))
+    const groups = deriveGroups(
+      sessions, [workspace('first', ['owned'])], noRows, noAttention,
+      { ...view(['first', UNGROUPED_KEY]), listUngrouped: false },
+    )
+    expect(groups.map(group => group.key)).toEqual(['first'])
+    expect(groups[0]!.sessions.map(session => session.id)).toEqual([sid('owned')])
+  })
+
   it('applies stored Ungrouped order and appends new loose Sessions by recency', () => {
     const sessions = list(summary('one', 3), summary('two', 2), summary('new', 4))
     const groups = deriveGroups(
@@ -716,6 +726,32 @@ describe('deriveSearchResults', () => {
       10,
     )
     expect(result.items).toEqual([])
+  })
+
+  it('matches only Workspace members, by title or content, when ungrouped Sessions are not listed', () => {
+    const owned = summary('owned', 2, '/projects/first')
+    owned.title = owned.displayTitle = 'Needle owned'
+    const loose = summary('loose', 3, '/projects/needle')
+    loose.title = loose.displayTitle = 'Needle loose'
+    const bodyOnly = summary('body-only', 1, '/other')
+    const result = deriveSearchResults(
+      list(owned, loose, bodyOnly),
+      [workspace('first', ['owned'])],
+      'needle',
+      noArchive,
+      'default',
+      noAttention,
+      {
+        items: [
+          { sessionId: bodyOnly.id, snippet: 'needle body' },
+          { sessionId: loose.id, snippet: 'needle again' },
+        ],
+        hasMore: false,
+      },
+      10,
+      false,
+    )
+    expect(result.items.map(item => item.id)).toEqual([owned.id])
   })
 
   it('uses the supplied cap and preserves either local overflow or backend hasMore', () => {

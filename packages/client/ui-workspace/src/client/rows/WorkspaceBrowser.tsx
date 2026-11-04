@@ -262,6 +262,8 @@ type SessionTreeProps = Pick<
   workspaces: readonly WorkspaceView[]
   /** Browser-projected order for Sessions outside every Workspace. */
   ungroupedSessionIds: readonly SessionId[]
+  /** False derives no Ungrouped bucket. */
+  listUngrouped: boolean
   /** Whether the current Workspace stream has a complete Host baseline. */
   workspaceReady: boolean
   /** Grouping, ordering, and filter changes replace the view without row motion. */
@@ -310,7 +312,7 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreePro
 
 /** The scrolling session tree; unmounting drops the sessions subscription and local row limits. */
 function SessionTree({
-  list, useSessionStatus, startSession, open, workspaces, ungroupedSessionIds,
+  list, useSessionStatus, startSession, open, workspaces, ungroupedSessionIds, listUngrouped,
   rowState, onLeaveArchivedOnly,
   workspaceReady, animationResetKey, usePanelInfo,
   onRenameRequest, onDeleteRequest, onSessionRenameRequest,
@@ -368,8 +370,9 @@ function SessionTree({
     () => deriveGroups(list, workspaces, rowState, statuses, {
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
+      listUngrouped,
     }),
-    [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
+    [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, listUngrouped],
   )
   useEffect(() => {
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
@@ -810,6 +813,7 @@ function SearchResults({
   query,
   remote,
   resultLimit,
+  listUngrouped,
   usePanelInfo,
   t,
 }: Pick<WorkspaceBrowserProps, 'useSessions' | 'useSessionStatus' | 'open' | 't' | 'usePanelInfo'> & {
@@ -817,6 +821,8 @@ function SearchResults({
   archivedSessionIds: readonly SessionNode['id'][]
   /** Search matches follow the archived filter selected for the list. */
   archivedFilter: ArchivedFilter
+  /** False leaves Sessions outside every Workspace out of the results. */
+  listUngrouped: boolean
   /** Unarchive an archived result row in place. */
   onUnarchive: (id: SessionNode['id']) => void
   query: string
@@ -839,8 +845,9 @@ function SearchResults({
       statuses,
       currentRemote,
       resultLimit,
+      listUngrouped,
     ),
-    [list, workspaces, query, archivedSessionIds, archivedFilter, statuses, currentRemote, resultLimit],
+    [list, workspaces, query, archivedSessionIds, archivedFilter, statuses, currentRemote, resultLimit, listUngrouped],
   )
   const pending = currentRemote.status === 'loading'
   const currentId = panelActive
@@ -922,6 +929,7 @@ export function WorkspaceBrowser({
   useWorkspaceShortcuts,
   requestSearch,
   offeredViewOptions,
+  listUngroupedSessions,
   requestAddWorkspace,
   closeAddWorkspace,
   setDirectoryBusy,
@@ -988,6 +996,8 @@ export function WorkspaceBrowser({
     const accounted = new Set(workspaces.flatMap(workspace => workspace.sessionIds))
     return list.ids.filter(id => list.byId[id] !== undefined && !accounted.has(id))
   }, [list, workspaces])
+  // Read per render: the navigation policy that answers may install after the first render.
+  const listUngrouped = listUngroupedSessions()
   const orderState = useMemo(
     () => ({ pinnedSessionIds, archivedSessionIds }),
     [archivedSessionIds, pinnedSessionIds],
@@ -996,7 +1006,12 @@ export function WorkspaceBrowser({
     () => ({ ...orderState, archivedFilter }),
     [orderState, archivedFilter],
   )
-  const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
+  const flatMemberIds = useMemo(() => {
+    const members = sessionMemberIds(list)
+    if (listUngrouped) return members
+    const ungrouped = new Set(ungroupedMemberIds)
+    return members.filter(id => !ungrouped.has(id))
+  }, [list, listUngrouped, ungroupedMemberIds])
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {
     const memberIds = workspace.sessionIds
     const baseOrder = orderBy === 'updated'
@@ -1441,6 +1456,7 @@ export function WorkspaceBrowser({
               query={normalizedQuery}
               remote={remoteSearch}
               resultLimit={searchResultLimit}
+              listUngrouped={listUngrouped}
               t={t}
             />
           )
@@ -1476,6 +1492,7 @@ export function WorkspaceBrowser({
                 renderSlotChain={renderSlotChain}
                 workspaces={orderedWorkspaces}
                 ungroupedSessionIds={orderedUngroupedSessionIds}
+                listUngrouped={listUngrouped}
                 workspaceReady={workspaceReady}
                 nestWorkspaces={groupBy === 'workspace-tree'}
                 animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}`}

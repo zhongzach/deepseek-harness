@@ -115,6 +115,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     requestSearch: controls.search,
     // Every view-options entry is offered unless a composition narrows the list.
     offeredViewOptions: () => undefined,
+    listUngroupedSessions: () => true,
     requestAddWorkspace: controls.add,
     closeAddWorkspace: controls.closeAdd,
     setDirectoryBusy: controls.directoryBusy,
@@ -828,6 +829,21 @@ describe('WorkspaceBrowser', () => {
     act(() => { b.store.actions.setGroupBy('flat') })
     expect(rendered).toHaveBeenCalledWith('sidebar.workspaces.session.menu.item', owner)
     expect(rendered).toHaveBeenCalledWith('sidebar.workspaces.session.row.action', owner)
+  })
+
+  it('lists no Session outside every Workspace in either list form when the composition declines them', () => {
+    const b = mount({
+      listUngroupedSessions: () => false,
+      useSessions: hook(sessionState([summary('owned', 1), summary('loose', 2)], { main: sid('loose') })),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['owned'])])),
+    })
+    expect(screen.queryByText(zh['group.ungrouped'])).toBeNull()
+    fireEvent.click(screen.getByText('alpha'))
+    expect(screen.queryByText('owned')).not.toBeNull()
+    expect(screen.queryByText('loose')).toBeNull()
+    act(() => { b.store.actions.setGroupBy('flat') })
+    expect(screen.queryByText('owned')).not.toBeNull()
+    expect(screen.queryByText('loose')).toBeNull()
   })
 
   it('places footer entries after the last row in both list forms and hands them the add flow', () => {
