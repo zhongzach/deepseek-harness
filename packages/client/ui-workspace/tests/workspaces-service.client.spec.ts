@@ -351,6 +351,35 @@ describe('UiWorkspaceService', () => {
     await b.ctx.fiber.dispose()
   })
 
+  it("follows the installed policy's Workspace scope and lets go of it on dispose", () => {
+    const b = bench()
+    expect(b.uiWorkspace.workspaceScope.getSnapshot()).toBeUndefined()
+    const scope = createSnapshotStore<WorkspaceId | undefined>(wid('alpha'))
+    const seen = vi.fn()
+    const stop = b.uiWorkspace.workspaceScope.subscribe(seen)
+    const undo = b.uiWorkspace.registerNavigationPolicy({ workspaceScope: scope })
+    expect(b.uiWorkspace.workspaceScope.getSnapshot()).toBe(wid('alpha'))
+    scope.set(wid('beta'))
+    expect(b.uiWorkspace.workspaceScope.getSnapshot()).toBe(wid('beta'))
+    expect(seen).toHaveBeenCalled()
+    undo()
+    expect(b.uiWorkspace.workspaceScope.getSnapshot()).toBeUndefined()
+    // The disposed policy's scope no longer reaches the service.
+    scope.set(wid('alpha'))
+    expect(b.uiWorkspace.workspaceScope.getSnapshot()).toBeUndefined()
+    // A policy without a scope leaves it undefined.
+    const plain = b.uiWorkspace.registerNavigationPolicy({})
+    expect(b.uiWorkspace.workspaceScope.getSnapshot()).toBeUndefined()
+    plain()
+    // A stale disposer leaves a newer policy and its scope alone.
+    const newer = b.uiWorkspace.registerNavigationPolicy({ workspaceScope: createSnapshotStore<WorkspaceId | undefined>(wid('gamma')) })
+    undo()
+    expect(b.uiWorkspace.workspaceScope.getSnapshot()).toBe(wid('gamma'))
+    expect(() => b.uiWorkspace.registerNavigationPolicy({})).toThrow('navigation policy already registered')
+    newer()
+    stop()
+  })
+
   it('reads whether ungrouped Sessions are listed from the installed policy', () => {
     const b = bench()
     expect(b.uiWorkspace.listUngroupedSessions).toBe(true)

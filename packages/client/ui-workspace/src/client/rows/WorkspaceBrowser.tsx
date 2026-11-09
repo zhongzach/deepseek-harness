@@ -112,11 +112,16 @@ function useNativeDragAcceptance(active: boolean): void {
 /** The archived filters by the menu entry that picks each. */
 const ARCHIVED_ENTRY = { default: 'hide-archived', show: 'show-archived', only: 'only-archived' } as const
 
+/** A scope naming a Workspace that the snapshot does not hold lists nothing. */
+const NO_SESSIONS: readonly SessionId[] = []
+
 function ViewOptionsMenu({
-  label, hidden, offered, groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, onSearch, t,
+  label, hidden, offered, scoped, groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, onSearch, t,
 }: {
   /** The section title shown as the trigger. */
   label: string
+  /** The list is scoped to one Workspace, where a grouping has nothing to group. */
+  scoped: boolean
   /** The entries this composition offers; undefined offers them all. */
   offered: readonly ViewOptionId[] | undefined
   /** The inline search has taken the header's room. */
@@ -139,7 +144,7 @@ function ViewOptionsMenu({
   }
   const sections: MenuEntry[][] = [
     [{ id: 'search' as const, label: t('search.sessions.aria'), icon: <IconSearchOutlineRegular /> }].filter(offers),
-    choice('group-by', t('groupBy.label'), [
+    scoped ? [] : choice('group-by', t('groupBy.label'), [
       { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
       { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
       { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
@@ -689,7 +694,7 @@ function SessionTree({
 
 /** The flat "In one list" body: every session is one draggable top-level row. */
 function FlatList({
-  list, sessionIds, rowState, onLeaveArchivedOnly, useSessionStatus, open, onSessionRenameRequest,
+  list, sessionIds, orderKey = FLAT_SESSION_ORDER_KEY, rowState, onLeaveArchivedOnly, useSessionStatus, open, onSessionRenameRequest,
   usePanelInfo, setSessionOrder, workspaceReady, animationResetKey,
   revealSessionId, onSessionRevealed, renderSlot, t, footer,
 }: Pick<
@@ -711,6 +716,8 @@ function FlatList({
 > & {
   list: SessionListState
   sessionIds: readonly SessionId[]
+  /** The order account a drag writes; a scoped list writes its Workspace's own. */
+  orderKey?: string
 }) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
@@ -729,7 +736,7 @@ function FlatList({
     dropCommitted.current = true
     setDrag(null)
     const nextOrder = sessionDragOrder(sessionIds, rows, activeDrag, over)
-    if (nextOrder !== undefined) setSessionOrder(FLAT_SESSION_ORDER_KEY, nextOrder)
+    if (nextOrder !== undefined) setSessionOrder(orderKey, nextOrder)
   }
   const now = Date.now()
   return (
@@ -930,6 +937,7 @@ export function WorkspaceBrowser({
   requestSearch,
   offeredViewOptions,
   listUngroupedSessions,
+  useWorkspaceScope,
   requestAddWorkspace,
   closeAddWorkspace,
   setDirectoryBusy,
@@ -1025,6 +1033,13 @@ export function WorkspaceBrowser({
       ),
     }
   }), [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, workspaces])
+  // The navigation policy's scope: one Workspace's Sessions as one flat list,
+  // in that Workspace's own order account.
+  const scopeId = useWorkspaceScope(id => id)
+  const scope = scopeId === undefined ? undefined : {
+    workspaceId: scopeId,
+    sessionIds: orderedWorkspaces.find(workspace => workspace.workspaceId === scopeId)?.sessionIds ?? NO_SESSIONS,
+  }
   const orderedUngroupedSessionIds = useMemo(() => {
     const baseOrder = orderBy === 'updated'
       ? orderByRecency(ungroupedMemberIds, list.byId)
@@ -1309,9 +1324,10 @@ export function WorkspaceBrowser({
       <div className={css.sectionHeader}>
         {wide && (
           <ViewOptionsMenu
-            label={groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
+            label={groupBy === 'flat' || scope !== undefined ? t('section.sessions') : t('section.workspaces')}
             hidden={searchExpanded}
             offered={offeredViewOptionIds}
+            scoped={scope !== undefined}
             groupBy={groupBy}
             orderBy={orderBy}
             archivedFilter={archivedFilter}
@@ -1450,26 +1466,27 @@ export function WorkspaceBrowser({
               useSessionStatus={useSessionStatus}
               open={openSearchResult}
               onUnarchive={onSessionUnarchive}
-              workspaces={workspaces}
+              workspaces={scope === undefined ? workspaces : workspaces.filter(workspace => workspace.workspaceId === scope.workspaceId)}
               archivedSessionIds={archivedSessionIds}
               archivedFilter={archivedFilter}
               query={normalizedQuery}
               remote={remoteSearch}
               resultLimit={searchResultLimit}
-              listUngrouped={listUngrouped}
+              listUngrouped={listUngrouped && scope === undefined}
               t={t}
             />
           )
-          : groupBy === 'flat'
+          : groupBy === 'flat' || scope !== undefined
             ? (
               <FlatList
                 usePanelInfo={usePanelInfo}
                 list={list}
-                sessionIds={orderedFlatSessionIds}
+                sessionIds={scope?.sessionIds ?? orderedFlatSessionIds}
+                {...scope === undefined ? {} : { orderKey: scope.workspaceId }}
                 rowState={rowState}
                 onLeaveArchivedOnly={leaveArchivedOnly}
                 workspaceReady={workspaceReady}
-                animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}`}
+                animationResetKey={`${scope === undefined ? groupBy : `scope:${scope.workspaceId}`}/${orderBy}/${archivedFilter}`}
                 useSessionStatus={useSessionStatus}
                 open={guardedOpen}
                 onSessionRenameRequest={requestSessionRename}

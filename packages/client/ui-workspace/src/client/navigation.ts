@@ -9,7 +9,7 @@ import type {
   SessionTarget,
   SessionListState,
 } from '@deepseek-ai/dsh-api-session-controller/client'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type {
   IWorkspaces, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
@@ -41,6 +41,15 @@ export interface WorkspaceNavigationPolicy {
    * Workspace (its Workspace was deleted).
    */
   listUngroupedSessions?: boolean
+  /**
+   * The Workspace the browser lists; unset, or a snapshot of undefined, lists
+   * every Workspace. A product that shows one project at a time names it here:
+   * the browser then lists only that Workspace's Sessions, as one flat list in
+   * that Workspace's own Session order (the grouping choice does not apply),
+   * titles the section as Sessions, and its search matches only those
+   * Sessions. The browser follows each change of the snapshot.
+   */
+  workspaceScope?: ObservableSnapshot<WorkspaceId | undefined>
 }
 
 interface MainSelection {
@@ -54,6 +63,12 @@ export interface UiWorkspace {
   readonly transferDraftOnSwitch: boolean
   /** Whether the composed navigation policy lists Sessions outside every Workspace. */
   readonly listUngroupedSessions: boolean
+  /**
+   * The Workspace the composed navigation policy scopes the browser to
+   * (`workspaceScope`), undefined while none; it holds undefined until a
+   * policy with a scope is installed and again after that policy is disposed.
+   */
+  readonly workspaceScope: ObservableSnapshot<WorkspaceId | undefined>
   /**
    * Install one product navigation policy without changing native defaults for other compositions.
    * @param policy - behavior for empty starts and cross-Workspace draft handling.
@@ -168,10 +183,24 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   get listUngroupedSessions(): boolean { return this.policy?.listUngroupedSessions ?? true }
 
+  /** Mirror of the installed policy's `workspaceScope`, so the browser can subscribe before a policy exists. */
+  private readonly scope = createSnapshotStore<WorkspaceId | undefined>(undefined)
+
+  get workspaceScope(): ObservableSnapshot<WorkspaceId | undefined> { return this.scope }
+
   registerNavigationPolicy(policy: WorkspaceNavigationPolicy): () => void {
     if (this.policy) throw new Error('ui-workspace: navigation policy already registered')
     this.policy = policy
-    return () => { if (this.policy === policy) this.policy = undefined }
+    const source = policy.workspaceScope
+    const follow = (): void => { this.scope.set(source?.getSnapshot()) }
+    follow()
+    const stop = source?.subscribe(follow)
+    return () => {
+      stop?.()
+      if (this.policy !== policy) return
+      this.policy = undefined
+      this.scope.set(undefined)
+    }
   }
 
   private readonly selection = createSnapshotStore<MainSelection>(

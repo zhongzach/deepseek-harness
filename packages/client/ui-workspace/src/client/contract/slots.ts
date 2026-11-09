@@ -302,6 +302,11 @@ export type WorkspaceBrowserInjected = {
     hostInfo: HostObservable<RemoteHostFacts>
     workspaceShortcuts: HostObservable<WorkspaceShortcutState>
     shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
+    /**
+     * The Workspace the navigation policy scopes the browser to
+     * (`workspaceScope`); undefined lists every Workspace.
+     */
+    workspaceScope: HostObservable<WorkspaceId | undefined>
   }
   /** Open the browser search and focus its input. */
   requestSearch: () => void

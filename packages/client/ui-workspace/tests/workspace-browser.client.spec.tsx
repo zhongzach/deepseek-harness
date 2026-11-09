@@ -116,6 +116,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     // Every view-options entry is offered unless a composition narrows the list.
     offeredViewOptions: () => undefined,
     listUngroupedSessions: () => true,
+    useWorkspaceScope: hook<WorkspaceId | undefined>(undefined),
     requestAddWorkspace: controls.add,
     closeAddWorkspace: controls.closeAdd,
     setDirectoryBusy: controls.directoryBusy,
@@ -844,6 +845,72 @@ describe('WorkspaceBrowser', () => {
     act(() => { b.store.actions.setGroupBy('flat') })
     expect(screen.queryByText('owned')).not.toBeNull()
     expect(screen.queryByText('loose')).toBeNull()
+  })
+
+  it('lists only the scoped Workspace as one flat list titled Sessions, whatever the grouping, with no grouping choice', () => {
+    const b = mount({
+      useWorkspaceScope: hook<WorkspaceId | undefined>(wid('alpha')),
+      useSessions: hook(sessionState([summary('alpha-1', 3), summary('alpha-2', 2), summary('beta-1', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-1', 'alpha-2']), workspace('beta', ['beta-1'])])),
+    })
+    const title = screen.getByRole('button', { name: '视图选项' })
+    expect(title.textContent).toBe('会话')
+    // No Workspace header to expand: the scoped rows are listed at once.
+    expect(screen.queryByText('alpha')).toBeNull()
+    expect(screen.getAllByRole('treeitem').map(row => row.textContent)).toEqual([
+      expect.stringContaining('alpha-1'), expect.stringContaining('alpha-2'),
+    ])
+    expect(screen.queryByText('beta-1')).toBeNull()
+    fireEvent.click(title)
+    expect(screen.queryByText('分组方式')).toBeNull()
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '搜索会话', '手动排序', '最近更新', '隐藏已归档', '全部对话（显示已归档）', '仅显示已归档',
+    ])
+    fireEvent.keyDown(document, { key: 'Escape' })
+    // A stored tree grouping does not apply either.
+    act(() => { b.store.actions.setGroupBy('workspace-tree') })
+    expect(screen.getByRole('button', { name: '视图选项' }).textContent).toBe('会话')
+    expect(screen.getAllByRole('treeitem')).toHaveLength(2)
+  })
+
+  it("writes a drag in the scoped list to that Workspace's own order, and lists nothing for a Workspace it does not hold", () => {
+    const sessions = sessionState([summary('alpha-1', 3), summary('alpha-2', 2), summary('beta-1', 1)])
+    const workspaces = workspaceState([workspace('alpha', ['alpha-1', 'alpha-2']), workspace('beta', ['beta-1'])])
+    const b = mount({ useWorkspaceScope: hook<WorkspaceId | undefined>(wid('alpha')), useSessions: hook(sessions), useWorkspaces: hook(workspaces) })
+    const first = screen.getByText('alpha-1').closest('[role="treeitem"]') as HTMLElement
+    const second = screen.getByText('alpha-2').closest('[role="treeitem"]') as HTMLElement
+    second.getBoundingClientRect = () => ({
+      top: 150, bottom: 184, left: 0, right: 200, width: 200, height: 34,
+      x: 0, y: 150, toJSON: () => ({}),
+    })
+    fireEvent.dragStart(first, { dataTransfer: dragData() })
+    fireDrag(second, 'drop', 180)
+    expect(b.store.getSnapshot().sessionOrderByAccount[wid('alpha')]).toEqual(['alpha-2', 'alpha-1'])
+    b.view.unmount()
+    mount({ useWorkspaceScope: hook<WorkspaceId | undefined>(wid('gone')), useSessions: hook(sessions), useWorkspaces: hook(workspaces) })
+    expect(screen.getByText('暂无会话')).toBeTruthy()
+    expect(screen.queryByText('beta-1')).toBeNull()
+  })
+
+  it('searches only the scoped Workspace', async () => {
+    vi.useFakeTimers()
+    try {
+      mount({
+        useWorkspaceScope: hook<WorkspaceId | undefined>(wid('alpha')),
+        useSessions: hook(sessionState([
+          summary('alpha-needle', 2, { displayTitle: 'Needle here' }),
+          summary('beta-needle', 1, { displayTitle: 'Needle there' }),
+        ])),
+        useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-needle']), workspace('beta', ['beta-needle'])])),
+      })
+      fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+      fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'needle' } })
+      expect(screen.getByText('Needle here')).toBeTruthy()
+      expect(screen.queryByText('Needle there')).toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('places footer entries after the last row in both list forms and hands them the add flow', () => {
